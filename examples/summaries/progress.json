@@ -1,0 +1,42 @@
+{
+  "1": {
+    "title": "前言（书前内容：封面与目录）",
+    "file_name": "前言（书前内容：封面与目录）.md",
+    "next_offset": 423
+  },
+  "2": {
+    "title": "前言：打开一本书，开始一次思想探索之旅",
+    "file_name": "前言：打开一本书，开始一次思想探索之旅.md",
+    "next_offset": 502
+  },
+  "3": {
+    "title": "导论",
+    "file_name": "导论.md",
+    "next_offset": 778
+  },
+  "4": {
+    "title": "现代思想的成年",
+    "file_name": "现代思想的成年.md",
+    "next_offset": 1153
+  },
+  "5": {
+    "title": "第二章：现代人的精神危机",
+    "file_name": "第二章：现代人的精神危机.md",
+    "next_offset": 1795
+  },
+  "6": {
+    "title": "第三章 20世纪的教训",
+    "file_name": "第三章 20世纪的教训.md",
+    "next_offset": 2825
+  },
+  "7": {
+    "title": "第四章 自由主义及其批判者",
+    "file_name": "第四章 自由主义及其批判者.md",
+    "next_offset": 3662
+  },
+  "8": {
+    "title": "尾声 后冷战时代的争论",
+    "file_name": "尾声 后冷战时代的争论.md",
+    "next_offset": "END"
+  }
+}

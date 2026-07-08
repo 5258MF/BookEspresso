@@ -1,0 +1,10 @@
+__pycache__/
+.pytest_cache/
+logs/
+.env
+.claude/
+
+# 音频产物（体积过大，不上传）
+audio/
+*.wav
+*.mp3
