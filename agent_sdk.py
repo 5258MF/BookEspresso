@@ -21,6 +21,11 @@ load_dotenv()
 
 AGENT_PROVIDER = os.environ.get("BOOK_TUTOR_AGENT_PROVIDER", "claude").strip().lower()
 DEFAULT_CLAUDE_MODEL = os.environ.get("BOOK_TUTOR_CLAUDE_MODEL", "claude-opus-4.7")
+
+# ---------- 重试配置 (P0 + P1) ----------
+AGENT_MAX_RETRIES = int(os.environ.get("AGENT_MAX_RETRIES", "3"))
+_AGENT_BACKOFF_RAW = os.environ.get("AGENT_RETRY_BACKOFF", "10,30,60")
+AGENT_RETRY_BACKOFF = [int(x.strip()) for x in _AGENT_BACKOFF_RAW.split(",") if x.strip()]
 DEFAULT_CODEX_MODEL = os.environ.get("BOOK_TUTOR_CODEX_MODEL", "gpt-5.5")
 DEFAULT_CODEX_BIN = os.environ.get("BOOK_TUTOR_CODEX_BIN")
 DEFAULT_CODEX_SDK_PYTHON = os.environ.get("BOOK_TUTOR_CODEX_SDK_PYTHON")
@@ -94,6 +99,53 @@ def format_event(event: AgentEvent, prefix: str = "") -> str | None:
     return None
 
 
+# ---------- 重试辅助函数 (P0 + P1) ----------
+
+def _is_retryable(exc: BaseException) -> bool:
+    """判断异常是否属于可重试的瞬态错误 (P1: 含 rate-limit 检测)。"""
+    msg = str(exc).lower()
+    # Rate limit (429)
+    if "429" in msg or "rate_limit" in msg or "rate limit" in msg:
+        return True
+    # 网络 / 超时
+    if isinstance(exc, (TimeoutError, ConnectionError, ConnectionResetError)):
+        return True
+    if "timeout" in msg or "timed out" in msg:
+        return True
+    if "connection" in msg and ("reset" in msg or "refused" in msg or "aborted" in msg):
+        return True
+    # 服务端 5xx
+    if any(code in msg for code in ("500", "502", "503", "529")):
+        return True
+    return False
+
+
+def _extract_retry_after(exc: BaseException) -> int:
+    """从异常中提取 Retry-After 秒数 (P1)；未找到则返回 0。"""
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        headers = getattr(resp, "headers", None)
+        if headers and "retry-after" in {k.lower() for k in headers}:
+            try:
+                return max(int(headers.get("retry-after", headers.get("Retry-After", 0))), 0)
+            except (ValueError, TypeError):
+                pass
+    # 从异常消息中尝试提取 "retry after Ns" 或 "retry-after: N"
+    import re as _re
+    m = _re.search(r"retry[- ]after[:\s]+(\d+)", str(exc), _re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    return 0
+
+
+def _backoff_seconds(attempt: int, retry_after: int = 0) -> int:
+    """返回本次重试的等待秒数；服务端 Retry-After 优先。"""
+    if retry_after > 0:
+        return retry_after
+    idx = min(attempt - 1, len(AGENT_RETRY_BACKOFF) - 1)
+    return AGENT_RETRY_BACKOFF[idx]
+
+
 async def run_agent(prompt: str, options: AgentOptions) -> AsyncIterator[AgentEvent]:
     if AGENT_PROVIDER == "codex":
         async for event in _run_codex(prompt, options):
@@ -154,30 +206,50 @@ async def _run_claude(prompt: str, options: AgentOptions) -> AsyncIterator[Agent
         claude_kwargs["cwd"] = options.cwd
     claude_options = ClaudeAgentOptions(**claude_kwargs)
 
-    try:
-        async for message in query(prompt=prompt, options=claude_options):
-            if hasattr(message, "content"):
-                for block in (message.content if isinstance(message.content, list) else []):
-                    if hasattr(block, "text") and block.text:
-                        yield AgentEvent("text", text=block.text)
-                    elif hasattr(block, "type") and block.type == "tool_use":
-                        yield AgentEvent(
-                            "tool",
-                            tool_name=getattr(block, "name", ""),
-                            tool_input=getattr(block, "input", None) or {},
-                        )
-            if hasattr(message, "result") and message.result:
-                yield AgentEvent("result", text=message.result)
-    except Exception as exc:
-        captured = "\n".join(stderr_buffer).strip()
-        if captured:
-            raise RuntimeError(
-                f"claude-agent-sdk query failed: {exc}\n"
-                f"--- captured claude CLI stderr (last {len(stderr_buffer)} lines) ---\n"
-                f"{captured}\n"
-                f"--- end stderr ---"
-            ) from exc
-        raise
+    # ---------- 重试循环 (P0)：仅在流尚未开始时可安全重试 ----------
+    for attempt in range(1, AGENT_MAX_RETRIES + 1):
+        events_yielded = False
+        try:
+            async for message in query(prompt=prompt, options=claude_options):
+                events_yielded = True
+                if hasattr(message, "content"):
+                    for block in (message.content if isinstance(message.content, list) else []):
+                        if hasattr(block, "text") and block.text:
+                            yield AgentEvent("text", text=block.text)
+                        elif hasattr(block, "type") and block.type == "tool_use":
+                            yield AgentEvent(
+                                "tool",
+                                tool_name=getattr(block, "name", ""),
+                                tool_input=getattr(block, "input", None) or {},
+                            )
+                if hasattr(message, "result") and message.result:
+                    yield AgentEvent("result", text=message.result)
+            return  # 成功完成，退出重试循环
+
+        except Exception as exc:
+            # 可重试 + 尚未向调用方 yield 任何事件 → 尝试重试
+            if _is_retryable(exc) and not events_yielded and attempt < AGENT_MAX_RETRIES:
+                retry_after = _extract_retry_after(exc)
+                wait = _backoff_seconds(attempt, retry_after)
+                stderr_buffer.clear()
+                print(
+                    f"[重试 {attempt}/{AGENT_MAX_RETRIES}] "
+                    f"claude-agent-sdk 暂时性错误: {exc}，{wait}s 后重试",
+                    file=sys.stderr, flush=True,
+                )
+                await asyncio.sleep(wait)
+                continue
+
+            # 不可重试 / 流已开始 / 最后一次尝试 → 包装错误信息并抛出
+            captured = "\n".join(stderr_buffer).strip()
+            if captured:
+                raise RuntimeError(
+                    f"claude-agent-sdk query failed: {exc}\n"
+                    f"--- captured claude CLI stderr (last {len(stderr_buffer)} lines) ---\n"
+                    f"{captured}\n"
+                    f"--- end stderr ---"
+                ) from exc
+            raise
 
 
 async def _run_codex(prompt: str, options: AgentOptions) -> AsyncIterator[AgentEvent]:

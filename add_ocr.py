@@ -117,6 +117,18 @@ async def ocr_single_image(
                 # 清理可能的 think 标签
                 content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
                 return rel_path, content
+            except httpx.HTTPStatusError as e:
+                # P1: 检测 429 Rate Limit，使用服务端 Retry-After
+                if e.response.status_code == 429:
+                    ra = e.response.headers.get("retry-after") or e.response.headers.get("Retry-After")
+                    sleep_s = int(ra) if ra and ra.isdigit() else (30 * attempt)
+                    reason = f"Rate Limit (429)"
+                else:
+                    sleep_s = 2 * attempt
+                    reason = f"HTTP {e.response.status_code}"
+                print(f"  [重试 {attempt}/{retries}] {rel_path}: {reason}: {e}", file=sys.stderr)
+                if attempt < retries:
+                    await asyncio.sleep(sleep_s)
             except Exception as e:
                 print(f"  [重试 {attempt}/{retries}] {rel_path}: {e}", file=sys.stderr)
                 if attempt < retries:

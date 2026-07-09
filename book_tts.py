@@ -122,8 +122,12 @@ def synthesize_chunk(
     output_path: str,
     voice: str,
     style: str | None,
-) -> tuple[bool, str]:
-    """调用 MiMo-V2.5-TTS 合成单个 chunk，写入 wav 文件。"""
+) -> tuple[bool, str, int]:
+    """调用 MiMo-V2.5-TTS 合成单个 chunk，写入 wav 文件。
+
+    返回 (成功标志, 错误信息, retry_after秒数)。
+    当遇到 429 Rate Limit 时，retry_after 为服务端建议等待秒数（>0）。
+    """
     messages = []
     if style:
         messages.append({"role": "user", "content": style})
@@ -139,9 +143,19 @@ def synthesize_chunk(
         audio_bytes = base64.b64decode(message.audio.data)
         with open(output_path, "wb") as f:
             f.write(audio_bytes)
-        return True, ""
+        return True, "", 0
     except Exception as e:
-        return False, str(e)
+        # P1: 检测 429 Rate Limit，提取 Retry-After
+        retry_after = 0
+        resp = getattr(e, "response", None)
+        if resp is not None and getattr(resp, "status_code", 0) == 429:
+            ra = resp.headers.get("retry-after") or resp.headers.get("Retry-After")
+            if ra:
+                try:
+                    retry_after = max(int(ra), 0)
+                except (ValueError, TypeError):
+                    pass
+        return False, str(e), retry_after
 
 
 def synthesize_file(
@@ -181,7 +195,7 @@ def synthesize_file(
 
         last_err = ""
         for attempt in range(1, MAX_RETRIES + 1):
-            ok, err = synthesize_chunk(client, chunk, part_path, voice, style)
+            ok, err, retry_after = synthesize_chunk(client, chunk, part_path, voice, style)
             if ok:
                 print(f"  [{i}/{n}] 段完成 | {len(chunk)} 字符 | {os.path.getsize(part_path)/1024:.0f} KB"
                       + (f" | 重试 {attempt - 1} 次" if attempt > 1 else ""))
@@ -190,8 +204,10 @@ def synthesize_file(
             if os.path.exists(part_path):
                 os.remove(part_path)
             if attempt < MAX_RETRIES:
-                sleep_s = RETRY_BACKOFF_SECONDS[attempt - 1]
-                print(f"  [{i}/{n}] 段合成失败 (第 {attempt}/{MAX_RETRIES} 次): {err}，{sleep_s}s 后重试",
+                # P1: 429 Rate Limit 使用服务端建议的等待时间，否则用预设退避
+                sleep_s = retry_after if retry_after > 0 else RETRY_BACKOFF_SECONDS[attempt - 1]
+                reason = "Rate Limit (429)" if retry_after > 0 else "段合成失败"
+                print(f"  [{i}/{n}] {reason} (第 {attempt}/{MAX_RETRIES} 次): {err}，{sleep_s}s 后重试",
                       file=sys.stderr)
                 time.sleep(sleep_s)
         else:
