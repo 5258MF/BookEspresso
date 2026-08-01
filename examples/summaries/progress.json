@@ -1,7 +1,7 @@
 {
   "1": {
-    "title": "前言（书前内容：封面与目录）",
-    "file_name": "前言（书前内容：封面与目录）.md",
+    "title": "前言（扉页与目录）",
+    "file_name": "前言（扉页与目录）.md",
     "next_offset": 423
   },
   "2": {
@@ -15,13 +15,13 @@
     "next_offset": 778
   },
   "4": {
-    "title": "现代思想的成年",
-    "file_name": "现代思想的成年.md",
+    "title": "第一章 现代思想的成年",
+    "file_name": "第一章 现代思想的成年.md",
     "next_offset": 1153
   },
   "5": {
-    "title": "第二章：现代人的精神危机",
-    "file_name": "第二章：现代人的精神危机.md",
+    "title": "第二章 现代人的精神危机",
+    "file_name": "第二章 现代人的精神危机.md",
     "next_offset": 1795
   },
   "6": {
@@ -37,6 +37,36 @@
   "8": {
     "title": "尾声 后冷战时代的争论",
     "file_name": "尾声 后冷战时代的争论.md",
+    "next_offset": 4053
+  },
+  "9": {
+    "title": "补充讲解",
+    "file_name": "补充讲解.md",
+    "next_offset": 4406
+  },
+  "10": {
+    "title": "答学友问",
+    "file_name": "答学友问.md",
+    "next_offset": 4899
+  },
+  "11": {
+    "title": "推荐阅读书单",
+    "file_name": "推荐阅读书单.md",
+    "next_offset": 4929
+  },
+  "12": {
+    "title": "后记：感想与致谢",
+    "file_name": "后记：感想与致谢.md",
+    "next_offset": 5021
+  },
+  "13": {
+    "title": "参考文献",
+    "file_name": "参考文献.md",
+    "next_offset": 5243
+  },
+  "14": {
+    "title": "人名索引（附版权信息、插图与尾注）",
+    "file_name": "人名索引（附版权信息、插图与尾注）.md",
     "next_offset": "END"
   }
 }

@@ -1,7 +1,7 @@
 """逐章总结一本 Markdown 格式的书，生成结构化的章节总结文件。
 
 Usage:
-    python book_summarize.py <book_path> [--context-size 1M] [--output-dir path]
+    python book_summarize.py <book_path> [--ratio 0.4] [--output-dir path]
 """
 
 import argparse
@@ -103,17 +103,17 @@ async def parse_result(text: str) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Size parser
+# Ratio parser
 # ---------------------------------------------------------------------------
 
 
-def parse_size(s: str) -> int:
-    s = s.strip().upper()
-    if s.endswith("M"):
-        return int(float(s[:-1]) * 1_000_000)
-    if s.endswith("K"):
-        return int(float(s[:-1]) * 1_000)
-    return int(s)
+def parse_ratio(s: str) -> float:
+    """解析压缩比参数，如 '0.4' / '.4' / '40%'，钳制到 [0.05, 1.0]。"""
+    s = s.strip().rstrip("%")
+    ratio = float(s)
+    if s.endswith("%") or ratio > 1:
+        ratio = ratio / 100 if ratio > 1 else ratio
+    return min(1.0, max(0.05, ratio))
 
 
 # ---------------------------------------------------------------------------
@@ -139,7 +139,7 @@ CHAPTER_COMPRESSOR_PROMPT = _load_prompt("chapter_compressor.md")
 
 async def summarize_book(
     book_path: str,
-    context_size: int,
+    ratio: float,
     output_dir: str,
     start_seq: int = 1,
     seqs: list[int] | None = None,
@@ -149,13 +149,11 @@ async def summarize_book(
     os.makedirs(output_dir, exist_ok=True)
 
     total_tokens = count_file_tokens(book_path)
-    budget = int(context_size * 0.6)
-    ratio = min(1.0, budget / total_tokens) if total_tokens > 0 else 1.0
+    ratio = min(1.0, max(0.05, ratio))
 
     print(f"Book: {book_path}")
     print(f"Total tokens (est.): {total_tokens}")
-    print(f"Budget: {budget} tokens (context {context_size} × 60%)")
-    print(f"Ratio: {ratio:.2f}")
+    print(f"压缩比: {ratio:.2f} (每章预算 = 本章原文 × {ratio:.2f})")
     print(f"Output: {output_dir}\n")
 
     current_offset: int | str = 0
@@ -261,9 +259,9 @@ async def summarize_book(
                 async for event in run_agent(
                     compress_prompt,
                     AgentOptions(
-                        allowed_tools=["Read", "Write"],
+                        allowed_tools=["Read", "Write", "Bash"],
                         model=LLM_MODEL,
-                        max_turns=10,
+                        max_turns=20,
                         permission_mode="acceptEdits",
                         cwd=cwd,
                     ),
@@ -313,7 +311,7 @@ async def summarize_book(
 def main() -> None:
     parser = argparse.ArgumentParser(description="逐章总结一本 Markdown 格式的书")
     parser.add_argument("book_path", help="Markdown 书文件路径")
-    parser.add_argument("--context-size", default="200k", help="Context 窗口大小 (e.g. 200k, 1M)")
+    parser.add_argument("--ratio", default="0.4", help="压缩比: 总结 token = 本章原文 × ratio (默认 0.4，范围 0.05~1.0)")
     parser.add_argument("--output-dir", default=None, help="输出目录")
     parser.add_argument("--start-seq", type=int, default=1, help="从第chunk开始 (断点续传)")
     parser.add_argument("--seqs", type=str, default=None, help="只处理指定chunk，逗号分隔 (e.g. 1,3,5)")
@@ -327,12 +325,12 @@ def main() -> None:
         print(f"Error: file not found: {args.book_path}", file=sys.stderr)
         sys.exit(1)
 
-    context_size = parse_size(args.context_size)
+    ratio = parse_ratio(args.ratio)
     output_dir = args.output_dir or os.path.join(os.path.dirname(os.path.abspath(args.book_path)), "summaries")
     seqs = [int(c) for c in args.seqs.split(",")] if args.seqs else None
 
     try:
-        asyncio.run(summarize_book(args.book_path, context_size, output_dir, args.start_seq, seqs))
+        asyncio.run(summarize_book(args.book_path, ratio, output_dir, args.start_seq, seqs))
     except KeyboardInterrupt:
         print("\nInterrupted by user.", file=sys.stderr)
         os._exit(130)

@@ -8,3 +8,7 @@ logs/
 audio/
 *.wav
 *.mp3
+
+# 本地文档与实验目录（不上传）
+docs/
+example1/

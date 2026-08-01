@@ -21,6 +21,8 @@ load_dotenv()
 
 AGENT_PROVIDER = os.environ.get("BOOK_TUTOR_AGENT_PROVIDER", "claude").strip().lower()
 DEFAULT_CLAUDE_MODEL = os.environ.get("BOOK_TUTOR_CLAUDE_MODEL", "claude-opus-4.7")
+# 指定 Claude CLI 路径（默认用 SDK 捆绑版；设为全局安装路径则改用全局版）
+CLAUDE_CLI_PATH = os.environ.get("BOOK_TUTOR_CLAUDE_CLI")
 
 # ---------- 重试配置 (P0 + P1) ----------
 AGENT_MAX_RETRIES = int(os.environ.get("AGENT_MAX_RETRIES", "3"))
@@ -196,6 +198,8 @@ async def _run_claude(prompt: str, options: AgentOptions) -> AsyncIterator[Agent
         "setting_sources": [], # 没有额外的skills占用上下文
         "env": agent_env,
     }
+    if CLAUDE_CLI_PATH:
+        claude_kwargs["cli_path"] = CLAUDE_CLI_PATH
     if options.allowed_tools is not None:
         claude_kwargs["allowed_tools"] = options.allowed_tools
     if options.max_turns is not None:

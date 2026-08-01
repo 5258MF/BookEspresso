@@ -1,10 +1,11 @@
-"""OCR 图片描述 → 逐章总结 → 生成教案 → 提炼知识点：一条命令跑完。
+"""OCR 图片描述 → 逐章总结 → 生成教案 → 提炼知识点 → 教案合集 EPUB：一条命令跑完。
 
 Usage:
-    python book.py <book.md> [--context-size 200k] [--output-dir path]
+    python book.py <book.md> [--ratio 0.4] [--output-dir path]
                              [--start-seq N] [--seqs 1,3,5]
                              [--skip-ocr] [--skip-summarize] [--skip-teach]
                              [--keypoints-dir path] [--skip-keypoints] [--skip-unify]
+                             [--skip-epub]
 """
 
 import argparse
@@ -13,14 +14,15 @@ import os
 import sys
 
 from add_ocr import run_ocr
+from book_epub import epub_book
 from book_keypoints import keypoints_book
-from book_summarize import parse_size, summarize_book
+from book_summarize import parse_ratio, summarize_book
 from book_teach import detect_summary_dir, teach_book
 
 
 async def run(
     book_path: str,
-    context_size: int,
+    ratio: float,
     output_dir: str,
     start_seq: int,
     seqs: list[int] | None,
@@ -32,12 +34,14 @@ async def run(
     skip_unify: bool,
     ocr_concurrency: int,
     ocr_retries: int,
+    ocr_provider: str,
+    skip_epub: bool,
 ) -> None:
     if not skip_ocr:
-        await run_ocr(book_path, ocr_concurrency, ocr_retries, overwrite=False)
+        await run_ocr(book_path, ocr_concurrency, ocr_retries, overwrite=False, provider=ocr_provider)
 
     if not skip_summarize:
-        await summarize_book(book_path, context_size, output_dir, start_seq, seqs)
+        await summarize_book(book_path, ratio, output_dir, start_seq, seqs)
 
     summary_dir = detect_summary_dir(book_path) or output_dir
 
@@ -54,11 +58,14 @@ async def run(
             skip_unify,
         )
 
+    if not skip_epub:
+        epub_book(book_path)
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="OCR → 总结 → 教案 → 知识点：一条命令跑完")
     parser.add_argument("book_path", help="书文件路径（.md 格式）")
-    parser.add_argument("--context-size", default="200k", help="Context 窗口大小 (e.g. 200k, 1M)")
+    parser.add_argument("--ratio", default="0.4", help="压缩比: 总结 token = 本章原文 × ratio (默认 0.4，范围 0.05~1.0)")
     parser.add_argument("--output-dir", default=None, help="总结输出目录")
     parser.add_argument("--start-seq", type=int, default=1, help="从第 N chunk 开始 (各阶段共用)")
     parser.add_argument("--seqs", type=str, default=None, help="只处理指定chunk，逗号分隔")
@@ -68,8 +75,11 @@ def main() -> None:
     parser.add_argument("--keypoints-dir", default=None, help="知识点输出目录")
     parser.add_argument("--skip-keypoints", action="store_true", help="跳过知识点提炼步骤")
     parser.add_argument("--skip-unify", action="store_true", help="跳过知识点统一合并步骤")
+    parser.add_argument("--skip-epub", action="store_true", help="跳过教案合集 EPUB 转换步骤")
     parser.add_argument("--ocr-concurrency", type=int, default=5, help="OCR 最大并发请求数 (默认 5)")
     parser.add_argument("--ocr-retries", type=int, default=3, help="OCR 每张图片最大重试次数 (默认 3)")
+    parser.add_argument("--ocr-provider", default="mimo", choices=["zhipu", "mimo"],
+                        help="OCR 服务商: mimo (默认) / zhipu")
     args = parser.parse_args()
 
     if not args.book_path.endswith(".md"):
@@ -81,7 +91,7 @@ def main() -> None:
         sys.exit(1)
 
     book_path = args.book_path
-    context_size = parse_size(args.context_size)
+    ratio = parse_ratio(args.ratio)
     book_dir = os.path.dirname(os.path.abspath(book_path))
     output_dir = args.output_dir or os.path.join(book_dir, "summaries")
     keypoints_dir = args.keypoints_dir or os.path.join(book_dir, "keypoints")
@@ -91,7 +101,7 @@ def main() -> None:
         asyncio.run(
             run(
                 book_path,
-                context_size,
+                ratio,
                 output_dir,
                 args.start_seq,
                 seqs,
@@ -103,6 +113,8 @@ def main() -> None:
                 args.skip_unify,
                 args.ocr_concurrency,
                 args.ocr_retries,
+                args.ocr_provider,
+                args.skip_epub,
             )
         )
     except KeyboardInterrupt:

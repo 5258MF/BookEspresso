@@ -1,10 +1,11 @@
 """为 Markdown 书中的图片添加 OCR 文字描述。
 
-使用智谱视觉 API (glm-4.1v-thinking-flash) 识别图片内容，
+默认使用智谱视觉 API (glm-4.1v-thinking-flash)，也可切换为
+opencode.ai 的 mimo-v2.5-free 模型。识别图片内容后，
 在每个 `![](path)` 图片引用下方插入 `*[Image OCR]...[End OCR]*` 描述块。
 
 Usage:
-    python add_ocr.py path/to/book.md [--concurrency 5] [--retries 3]
+    python add_ocr.py path/to/book.md [--concurrency 5] [--retries 3] [--ocr-provider zhipu|mimo]
 """
 
 import argparse
@@ -21,8 +22,19 @@ from tqdm.asyncio import tqdm as atqdm
 
 load_dotenv()
 
-ZHIPU_API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
-ZHIPU_MODEL = "glm-4.1v-thinking-flash"
+# OCR Provider 配置
+OCR_PROVIDERS = {
+    "zhipu": {
+        "url": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+        "model": "glm-4.1v-thinking-flash",
+        "api_key_env": "ZHIPU_API_KEY",
+    },
+    "mimo": {
+        "url": "https://opencode.ai/zen/v1/chat/completions",
+        "model": "mimo-v2.5-free",
+        "api_key_env": "OPENCODE_API_KEY",
+    },
+}
 
 # 匹配图片引用行：![...](path)
 IMAGE_RE = re.compile(r"^!\[.*?\]\((.+?)\)\s*$")
@@ -79,6 +91,7 @@ async def ocr_single_image(
     rel_path: str,
     image_path: str,
     api_key: str,
+    provider: str,
     semaphore: asyncio.Semaphore,
     retries: int,
 ) -> tuple[str, str | None]:
@@ -88,8 +101,9 @@ async def ocr_single_image(
         print(f"  [跳过] 图片不存在: {rel_path}", file=sys.stderr)
         return rel_path, None
 
+    conf = OCR_PROVIDERS[provider]
     payload = {
-        "model": ZHIPU_MODEL,
+        "model": conf["model"],
         "messages": [
             {
                 "role": "user",
@@ -110,7 +124,7 @@ async def ocr_single_image(
     for attempt in range(1, retries + 1):
         async with semaphore:
             try:
-                resp = await client.post(ZHIPU_API_URL, json=payload, headers=headers, timeout=60)
+                resp = await client.post(conf["url"], json=payload, headers=headers, timeout=60)
                 resp.raise_for_status()
                 data = resp.json()
                 content = data["choices"][0]["message"]["content"]
@@ -143,11 +157,17 @@ async def run_ocr(
     concurrency: int,
     retries: int,
     overwrite: bool,
+    provider: str = "mimo",
 ) -> None:
     """读取 .md 文件，为其中所有图片添加 OCR 描述，写回原文件。"""
-    api_key = os.environ.get("ZHIPU_API_KEY")
+    if provider not in OCR_PROVIDERS:
+        print(f"Error: 未知 OCR provider: {provider} (可选: {', '.join(OCR_PROVIDERS)})", file=sys.stderr)
+        sys.exit(1)
+
+    conf = OCR_PROVIDERS[provider]
+    api_key = os.environ.get(conf["api_key_env"])
     if not api_key:
-        print("Error: 请设置环境变量 ZHIPU_API_KEY", file=sys.stderr)
+        print(f"Error: 请设置环境变量 {conf['api_key_env']} (provider: {provider})", file=sys.stderr)
         sys.exit(1)
 
     md_file = Path(md_path)
@@ -195,7 +215,7 @@ async def run_ocr(
 
     async with httpx.AsyncClient() as client:
         tasks = [
-            ocr_single_image(client, p, abs_paths[p], api_key, semaphore, retries)
+            ocr_single_image(client, p, abs_paths[p], api_key, provider, semaphore, retries)
             for p in unique_paths
         ]
         for coro in atqdm.as_completed(tasks, total=len(tasks), desc="OCR 处理中"):
@@ -213,9 +233,22 @@ async def run_ocr(
                 continue
             insertions[line_num] = f"\n{OCR_MARKER}\n{desc}\n[End OCR]*\n"
 
-    # 从后往前插入，避免行号偏移
+    # 从后往前处理，避免行号偏移
     new_lines = list(lines)
     for line_num in sorted(insertions.keys(), reverse=True):
+        # overwrite 时先删除该图片下方的旧 OCR 块（可能有多份重复），再插入新描述
+        if overwrite:
+            j = line_num + 1
+            while j < len(new_lines) and new_lines[j].strip() == "":
+                j += 1
+            while j < len(new_lines) and new_lines[j].strip().startswith(OCR_MARKER):
+                k = j + 1
+                while k < len(new_lines) and "[End OCR]*" not in new_lines[k]:
+                    k += 1
+                del new_lines[j : k + 1]
+                # 继续检查是否有下一份重复的 OCR 块
+                while j < len(new_lines) and new_lines[j].strip() == "":
+                    j += 1
         text = insertions[line_num]
         # 在图片引用行后插入（保留该行的换行符）
         new_lines.insert(line_num + 1, text)
@@ -235,13 +268,15 @@ def main() -> None:
     parser.add_argument("--concurrency", type=int, default=5, help="最大并发请求数 (默认 5)")
     parser.add_argument("--retries", type=int, default=3, help="每张图片最大重试次数 (默认 3)")
     parser.add_argument("--overwrite", action="store_true", help="覆盖已有的 OCR 描述")
+    parser.add_argument("--ocr-provider", default="mimo", choices=list(OCR_PROVIDERS.keys()),
+                        help="OCR 服务商: mimo (默认) / zhipu")
     args = parser.parse_args()
 
     if not args.book_path.endswith(".md"):
         print("Error: 只支持 .md 文件", file=sys.stderr)
         sys.exit(1)
 
-    asyncio.run(run_ocr(args.book_path, args.concurrency, args.retries, args.overwrite))
+    asyncio.run(run_ocr(args.book_path, args.concurrency, args.retries, args.overwrite, args.ocr_provider))
 
 
 if __name__ == "__main__":
