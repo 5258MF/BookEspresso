@@ -157,7 +157,7 @@ async def run_ocr(
     concurrency: int,
     retries: int,
     overwrite: bool,
-    provider: str = "mimo",
+    provider: str = "zhipu",
 ) -> None:
     """读取 .md 文件，为其中所有图片添加 OCR 描述，写回原文件。"""
     if provider not in OCR_PROVIDERS:
@@ -268,8 +268,8 @@ def main() -> None:
     parser.add_argument("--concurrency", type=int, default=5, help="最大并发请求数 (默认 5)")
     parser.add_argument("--retries", type=int, default=3, help="每张图片最大重试次数 (默认 3)")
     parser.add_argument("--overwrite", action="store_true", help="覆盖已有的 OCR 描述")
-    parser.add_argument("--ocr-provider", default="mimo", choices=list(OCR_PROVIDERS.keys()),
-                        help="OCR 服务商: mimo (默认) / zhipu")
+    parser.add_argument("--ocr-provider", default="zhipu", choices=list(OCR_PROVIDERS.keys()),
+                        help="OCR 服务商: zhipu (默认) / mimo")
     args = parser.parse_args()
 
     if not args.book_path.endswith(".md"):

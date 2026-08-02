@@ -78,8 +78,8 @@ def main() -> None:
     parser.add_argument("--skip-epub", action="store_true", help="跳过教案合集 EPUB 转换步骤")
     parser.add_argument("--ocr-concurrency", type=int, default=5, help="OCR 最大并发请求数 (默认 5)")
     parser.add_argument("--ocr-retries", type=int, default=3, help="OCR 每张图片最大重试次数 (默认 3)")
-    parser.add_argument("--ocr-provider", default="mimo", choices=["zhipu", "mimo"],
-                        help="OCR 服务商: mimo (默认) / zhipu")
+    parser.add_argument("--ocr-provider", default="zhipu", choices=["zhipu", "mimo"],
+                        help="OCR 服务商: zhipu (默认) / mimo")
     args = parser.parse_args()
 
     if not args.book_path.endswith(".md"):

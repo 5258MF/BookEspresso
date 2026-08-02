@@ -3,7 +3,7 @@
 把一本书（Markdown 格式）喂给 AI，自动产出一整套学习材料：逐章总结、深入浅出的教案、核心知识点，乃至全书长文、有声书文稿和语音。
 
 - **TTS（语音合成）**：使用目前免费的 [小米 MiMo-V2.5-TTS](https://github.com/funny-ck/mimo-v2.5-tts) API（OpenAI 兼容接口），将听感文稿合成为自然流畅的语音
-- **OCR（图片替换为文本）**：默认调用 [opencode.ai](https://opencode.ai) 网关的 `mimo-v2.5-free` 视觉模型（免费），也可切换为 [智谱 GLM-4.1v-thinking-flash](https://open.bigmodel.cn/) 视觉模型，自动识别并描述书中的图片内容。
+- **OCR（图片替换为文本）**：默认调用 [智谱 GLM-4.1v-thinking-flash](https://open.bigmodel.cn/) 视觉模型，也可切换为 [opencode.ai](https://opencode.ai) 网关的 `mimo-v2.5-free` 视觉模型（免费），自动识别并描述书中的图片内容。
 
 每个阶段都是一个独立的命令行脚本，可以单独运行，也可以串成流水线。底层基于 [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python) 驱动 agent 逐章读原文、写产物，并可选切换到 Codex 作为后端。
 
@@ -53,14 +53,27 @@ conda install -c conda-forge pandoc
 > npx -y skills add plinde/claude-plugins --skill pandoc --agent claude-code
 > ```
 
+## EPUB → Markdown 预处理
+
+本流水线只支持 `.md` 输入。若原始书籍是 EPUB，先用 [data_process/](data_process/) 下的脚本转换并清洗：
+
+```bash
+bash data_process/epub2md.sh "example1/资本论 作者：马克思.epub"
+# 输出: 与 epub 同目录、同名 .md + Images/（图片自动解包）
+```
+
+脚本依次完成：pandoc 转换 → 抽取图片 → 修正图片引用路径 → 清理 HTML/pandoc 残留（`[]{#...}` 锚点、`::: div` 指令、`[x]{.class}` span 属性、`{style=...}` 等，详见 [data_process/README.md](data_process/README.md)）。也支持传入第二个参数指定输出路径。
+
+> 手动分步执行时注意：pandoc 3.10 中 `--atx-headers` 已改名为 `--markdown-headings=atx`；`--extract-media` 生成的图片引用可能多出一级目录或写成绝对路径，需统一修正为 `Images/xxx`（一键脚本已处理）。
+
 ## 环境变量
 
 在运行前，需要在项目根目录创建 `.env` 文件，或通过环境变量配置以下 API Key：
 
 | 变量名 | 说明 | 获取地址 |
 |-------|------|---------|
-| `OPENCODE_API_KEY` | opencode.ai OCR（mimo-v2.5-free，默认） | [opencode.ai](https://opencode.ai) |
-| `ZHIPU_API_KEY` | 智谱 OCR（GLM-4.1v 视觉模型，备选） | [GLM-4.1V-Thinking - 智谱AI开放文档](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-4.1v-thinking) |
+| `OPENCODE_API_KEY` | opencode.ai OCR（mimo-v2.5-free，备选） | [opencode.ai](https://opencode.ai) |
+| `ZHIPU_API_KEY` | 智谱 OCR（GLM-4.1v 视觉模型，默认） | [GLM-4.1V-Thinking - 智谱AI开放文档](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-4.1v-thinking) |
 | `MIMO_API_KEY` | 小米 MiMo-V2.5-TTS 文本转语音 | [MiMo-TTS](https://github.com/funny-ck/mimo-v2.5-tts) |
 
 可选配置（按需）：
@@ -103,7 +116,7 @@ python book.py path/to/book.md --skip-ocr --skip-summarize
 python book.py path/to/book.md --skip-epub
 
 # 单独跑某一步
-python add_ocr.py "path/to/book.md"             # 只跑 OCR（默认 mimo，可 --ocr-provider zhipu）
+python add_ocr.py "path/to/book.md"             # 只跑 OCR（默认 zhipu，可 --ocr-provider mimo）
 python book_summarize.py "path/to/book.md"       # 只跑总结
 python book_teach.py "path/to/book.md"           # 只跑教案
 python book_keypoints.py "path/to/book.md"       # 只跑知识点
@@ -119,7 +132,7 @@ python book_epub.py "path/to/book.md"            # 教案合集 → EPUB（需 p
 - `--ratio 0.4` —— 总结压缩比：每章总结 token = 本章原文 × ratio（默认 0.4，范围 0.05~1.0）
 - `--skip-ocr` —— 跳过图片 OCR 描述
 - `--skip-summarize` / `--skip-teach` / `--skip-keypoints` / `--skip-epub` —— 跳过对应阶段
-- `--ocr-provider mimo|zhipu` —— OCR 服务商（默认 mimo，智谱作为备选）
+- `--ocr-provider zhipu|mimo` —— OCR 服务商（默认 zhipu，opencode 作为备选）
 - `--ocr-concurrency N` —— OCR 最大并发数（默认 5）
 - `--ocr-retries N` —— OCR 每张图片重试次数（默认 3）
 
